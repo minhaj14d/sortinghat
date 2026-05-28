@@ -1,259 +1,206 @@
-## SortingHat - Local AI File Organizer
+## SortingHat — Local AI File Organizer
 
-SortingHat is a **fully local, offline-capable Windows desktop application** that helps you organize files in a selected directory using:
+SortingHat organizes files on **Windows, Linux, and folders synced from Android** (Downloads, MTP copies, etc.). Everything runs **locally and offline** after the small AI model is cached once.
 
-- **Rule-based classification** (extension, date, size, app)
-- **Metadata-driven organization**
-- **Offline semantic classification** using a small **sentence-transformer** model
+- **CLI first** — scriptable, automatable, SSH-friendly
+- **Optional GUI** — same engine, PySide6 desktop app
+- **Rule-based** sorting (extension, date, size, platform/app)
+- **Semantic topics** via compact `all-MiniLM-L6-v2` embeddings (CPU)
 
-The app is built with **Python 3.11+** and **PySide6**, runs on **CPU-only Windows machines**, and never calls any external APIs at runtime.
-
----
-
-### 1. Features Overview
-
-- **Directory selection**
-  - Choose **source** folder
-  - Choose **destination root** folder
-  - Option to **include subdirectories**
-- **Organization modes** (can enable multiple at once)
-  - **By File Type** (using configurable `config/rules.json`)
-  - **By Date** (Year / Month based on last modified time)
-  - **By App** (e.g. Office, Browser, Developer)
-  - **By Size** (Small / Medium / Large)
-  - **By Semantic Topic** (Work, Study, Personal, Finance, Project, Research, Resume)
-- **Semantic classification (offline)**
-  - Uses `sentence-transformers/all-MiniLM-L6-v2` on CPU
-  - Only analyzes text-readable files (`.txt`, `.md`, `.docx`, `.pdf`)
-  - Skips files larger than a configurable size (MB)
-- **Safety & usability**
-  - **Dry run mode** (preview moves without touching files)
-  - **Undo last operation** (log-based restore)
-  - **Move log** saved as JSON (`sortinghat_logs/move_log_*.json`)
-  - **Name conflict handling** (auto-rename with timestamp)
-- **UI / UX**
-  - Modern **PySide6** interface
-  - **Left panel**: settings
-  - **Right panel**: preview table
-  - **Bottom**: logs console + progress bar + Start/Stop/Undo
-  - **Dark mode support**
+No cloud APIs at runtime.
 
 ---
 
-### 2. Project Structure
+### Project layout
 
 ```text
 sortinghat/
-  main.py
-  requirements.txt
-  README.md
-  config/
-    rules.json
-  core/
+  main.py                 # GUI shortcut (same as: python -m sortinghat gui)
+  pyproject.toml
+  requirements.txt        # core + AI
+  requirements-gui.txt    # adds PySide6
+  config/                 # optional overrides (see sortinghat/data/ for defaults)
+  sortinghat/             # Python package — all logic lives here
+    __main__.py           # CLI entry
     scanner.py
     classifier.py
-    organizer.py
-    llm_engine.py
+    semantic.py           # local embedding model
     text_extraction.py
-  ui/
-    main_window.py
+    organizer.py
+    platforms.py          # Windows / Linux / Android extension hints
+    paths.py
+    data/
+      rules.json          # extension → category (edit or override)
+      defaults.json       # model name, thresholds
+    cli/
+      commands.py
+    gui/
+      app.py
+      main_window.py
 ```
+
+**Where to change things**
+
+| Goal | File |
+|------|------|
+| Add file types / categories | `config/rules.json` or `sortinghat/data/rules.json` |
+| Change AI model or thresholds | `config/defaults.json` |
+| Add a sort mode | `sortinghat/classifier.py` + CLI/GUI flags |
+| Swap semantic engine | `sortinghat/semantic.py` |
+| CLI behavior | `sortinghat/cli/commands.py` |
+| Desktop UI | `sortinghat/gui/main_window.py` |
+
+Set `SORTINGHAT_CONFIG_DIR` to a folder containing your own `rules.json` and `defaults.json` without touching the repo.
 
 ---
 
-### 3. Installation (Windows, Python 3.11+)
-
-1. **Create and activate a virtual environment** (recommended):
+### Install
 
 ```powershell
 cd D:\Workflow\sortinghat
 python -m venv .venv
 .venv\Scripts\activate
-```
-
-2. **Install dependencies**:
-
-```powershell
 pip install --upgrade pip
-pip install -r requirements.txt
+pip install -e .
+pip install -r requirements-gui.txt   # only if you want the GUI
 ```
 
-The first run will download the small sentence-transformer model
-(`all-MiniLM-L6-v2`) from HuggingFace. After that, it will be cached locally
-and used completely offline.
+Linux/macOS:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+pip install -r requirements-gui.txt
+```
+
+The first semantic run downloads `sentence-transformers/all-MiniLM-L6-v2` (~90MB). Later runs are offline.
 
 ---
 
-### 4. Running the Application
-
-From the project root:
+### CLI usage
 
 ```powershell
-.venv\Scripts\activate
-python main.py
+# Preview (recommended first)
+python -m sortinghat organize C:\Users\You\Downloads C:\Users\You\Sorted --dry-run
+
+# By type only
+python -m sortinghat organize ./in ./out -m file_type
+
+# Combine modes
+python -m sortinghat organize ./in ./out -m file_type -m date -m app
+
+# Semantic topics (txt, md, docx, pdf under size limit)
+python -m sortinghat organize ./in ./out -m file_type -m semantic --skip-semantic-mb 25
+
+# JSON for scripts
+python -m sortinghat organize ./in ./out --dry-run --json
+
+# Undo last real run
+python -m sortinghat undo --dest C:\Users\You\Sorted
+
+# List categories
+python -m sortinghat rules
 ```
 
-This will launch the **SortingHat** desktop window.
+After `pip install -e .`, you can also run `sortinghat organize ...`.
+
+**Modes:** `file_type`, `date`, `app`, `size`, `semantic`
+
+`app` maps extensions to coarse groups (Office, Developer, **Android**, **Linux**, **Windows**, etc.) — useful for mixed folders from phone + PC.
 
 ---
 
-### 5. Using the App
+### GUI usage
 
-1. **Select Source folder**
-   - Click **Browse** next to *Source folder* and choose the directory you want to organize.
+```powershell
+python main.py
+# or
+python -m sortinghat gui
+```
 
-2. **Select Destination root**
-   - Click **Browse** next to *Destination root* and select where organized folders will be created.
-   - SortingHat will **not** overwrite files; conflicts are resolved with timestamped names.
-
-3. **Configure options**
-   - **Include subdirectories**: whether to recursively scan subfolders.
-   - **Organization modes**:
-     - **Organize by File Type**: e.g. `Documents`, `Images`, `Videos`, etc.
-     - **Organize by Date (Year/Month)**: creates nested folders like `2025/02`.
-     - **Organize by App**: rough mapping to app categories (Office, Browser, Developer, etc.).
-     - **Organize by Size**:
-       - `< 10 MB` → Small
-       - `10–100 MB` → Medium
-       - `> 100 MB` → Large
-     - **Organize by Semantic Topic (LLM)**:
-       - Categories: **Work, Study, Personal, Finance, Project, Research, Resume**
-       - Only runs on `.txt`, `.md`, `.docx`, `.pdf` and below the configured size threshold.
-   - **Dry run (preview only)**:
-     - When enabled, **no files are moved**; instead, a full preview appears in the table.
-   - **Skip semantic for files larger than**:
-     - Sets a maximum file size (in MB) for semantic analysis.
-
-4. **Start organizing**
-   - Click **Start**.
-   - The preview table on the right fills with:
-     - **File Name**
-     - **Original Path**
-     - **Detected Tags**
-     - **Target Folder** (relative path under your destination root)
-   - The **log console** at the bottom shows detailed progress.
-   - The **progress bar** shows overall completion.
-
-5. **Stop / cancel**
-   - Click **Stop** to request cancellation; the current batch will finish safely.
-
-6. **Undo last operation**
-   - After a non-dry run, a **move log JSON** is saved under:
-     - `DEST_ROOT\sortinghat_logs\move_log_YYYYMMDD_HHMMSS.json`
-   - Click **Undo Last** to restore moved files based on the most recent log.
-
-7. **Dark mode**
-   - Use the **Dark mode** checkbox at the bottom-right to toggle the theme.
+Same options as before: source/destination, modes, dry run, undo, dark mode.
 
 ---
 
-### 6. Editing Rule-Based Classification
+### Organization behavior
 
-The file `config/rules.json` defines which extensions map to which **file type**
-categories. Example:
+- Multiple modes build a **nested folder path**, e.g. `Documents/2025/05/Office`.
+- **Dry run** never moves files; shows preview (CLI table or GUI grid).
+- **Real run** writes `DEST/sortinghat_logs/move_log_*.json` for undo.
+- Name clashes get a timestamp suffix.
+
+---
+
+### Semantic classification
+
+- Model: `all-MiniLM-L6-v2` (configurable in `defaults.json`).
+- Labels: Work, Study, Personal, Finance, Project, Research, Resume.
+- Cosine similarity vs label prototypes; low confidence → label skipped.
+- Text from `.txt`, `.md`, `.docx`, `.pdf` only.
+
+To try another small model, set in `config/defaults.json`:
 
 ```json
-{
-  "version": 1,
-  "categories": {
-    "Documents": [".pdf", ".docx", ".txt", ".md", ".tex"],
-    "Images": [".jpg", ".png", ".svg", ".webp", ".heic"],
-    "Videos": [".mp4", ".mkv", ".3gp", ".webm", ".wmv"],
-    "Audio": [".mp3", ".wav", ".aac", ".ogg"],
-    "Code": [".py", ".js", ".html", ".css"],
-    "Archives": [".zip", ".rar", ".7z"],
-    "Executables": [".exe", ".msi", ".apk"]
-  }
-}
+"semantic_model": "sentence-transformers/all-MiniLM-L12-v2"
 ```
-
-You can **add, remove, or change** extensions and categories as needed:
-
-- Always use **lowercase** extensions including the leading dot, e.g. `.py`.
-- Restart the app after editing the file to reload rules.
 
 ---
 
-### 7. Semantic Classification Details
+### Android / cross-platform notes
 
-- Implementation uses:
-  - `sentence-transformers/all-MiniLM-L6-v2` for embeddings.
-  - **Cosine similarity** against learned label prototypes:
-    - Work, Study, Personal, Finance, Project, Research, Resume.
-- For each eligible file:
-  - Text is extracted (up to a cap) using:
-    - Plaintext reader for `.txt`, `.md`
-    - `python-docx` for `.docx`
-    - `PyPDF2` for `.pdf`
-  - A semantic label is chosen with a confidence score.
-  - If the **confidence is below a threshold**, the semantic label is omitted and
-    only rule-based classification is used.
+SortingHat runs on **Windows and Linux** (and macOS for CLI/GUI). It does not run as an on-device Android app yet; it organizes **folders that contain mobile-style files** (`.apk`, `.aab`, `.obb`, `.3gp`, `.heic`, etc.) after you copy or sync them to your PC.
 
-This approach is **small, fast, and CPU-friendly**, while still providing
-useful semantic grouping for typical office and project documents.
+A future mobile app can call the same `sortinghat.organizer` module over a thin API layer.
 
 ---
 
-### 8. Building a Windows Executable (PyInstaller)
-
-To build a standalone **SortingHat.exe** for distribution:
-
-1. Ensure you are in the virtual environment and dependencies are installed.
+### Build Windows executable (PyInstaller)
 
 ```powershell
-cd D:\Workflow\sortinghat
-.venv\Scripts\activate
-pip install pyinstaller
-```
-
-2. Run PyInstaller:
-
-```powershell
-pyinstaller ^
-  --name SortingHat ^
-  --onefile ^
-  --noconsole ^
+pyinstaller --name SortingHat --onefile --noconsole ^
+  --add-data "sortinghat/data;sortinghat/data" ^
   --add-data "config;config" ^
   main.py
 ```
 
-Notes:
+Use `:` instead of `;` for `--add-data` on Linux.
 
-- The `--add-data "config;config"` flag ensures `rules.json` is bundled.
-- On Windows, the data path separator inside `--add-data` is `;`.
-- After the build completes, you will find `SortingHat.exe` in the `dist` folder.
+---
 
-3. Run the bundled executable:
+### Troubleshooting
+
+| Issue | Fix |
+|-------|-----|
+| `No module named sortinghat` | Run from repo root: `pip install -e .` |
+| `cannot import name 'version' from 'packaging'` | Broken venv — see **Repair environment** below |
+| `No module named 'typing_extensions'` | Same — run repair script |
+| GUI won't start | `pip install -r requirements-gui.txt` |
+| Model download fails | Pre-download on a machine with internet; HuggingFace cache in user home |
+| Slow on huge trees | `--dry-run`, fewer modes, raise `--skip-semantic-mb` |
+
+**Repair environment** (check first):
 
 ```powershell
-cd dist
-.\SortingHat.exe
+python -m sortinghat doctor
 ```
 
----
+If packages are broken and `pip` fails, free disk space on `D:` then run either:
 
-### 9. Troubleshooting
+```powershell
+.\scripts\repair_venv.ps1
+```
 
-- **Blank window / crash at startup**
-  - Ensure you are using **Python 3.11+**.
-  - Reinstall dependencies: `pip install --force-reinstall -r requirements.txt`.
+or (no pip required):
 
-- **Model download issues**
-  - The first semantic classification run downloads the model from HuggingFace.
-  - If you need a fully offline environment, pre-download the model on a
-    machine with internet and cache it in the HuggingFace cache directory
-    (usually under your user home).
+```powershell
+.venv\Scripts\python.exe scripts\bootstrap_deps.py
+```
 
-- **Performance tips**
-  - For very large directories, start with **Dry run** and a subset of modes.
-  - Increase or decrease the "skip semantic for files larger than" threshold
-    based on your hardware.
+Pin: `packaging>=24.0,<26` — version 26 in a partial install often misses `version.py`.
 
 ---
 
-### 10. License
+### License
 
-This project is provided as-is for personal and internal use. Review and comply
-with the licenses of third-party dependencies (PySide6, PyPDF2, python-docx,
-torch, transformers, sentence-transformers, etc.) before redistribution.
-
+Provided as-is. Review licenses of PySide6, PyTorch, sentence-transformers, etc. before redistribution.

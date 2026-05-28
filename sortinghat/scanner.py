@@ -4,7 +4,7 @@ import concurrent.futures
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List
+from typing import List
 
 
 @dataclass
@@ -39,7 +39,6 @@ def _scan_single_directory(directory: Path) -> List[FileMetadata]:
                     )
                 )
     except OSError:
-        # Directory may not be accessible
         return []
     return results
 
@@ -65,7 +64,6 @@ def scan_directory(
                 directories.append(Path(dirpath) / dirname)
 
     results: List[FileMetadata] = []
-    # Use ThreadPoolExecutor to parallelize scanning of individual directories
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_to_dir = {executor.submit(_scan_single_directory, d): d for d in directories}
         for future in concurrent.futures.as_completed(future_to_dir):
@@ -76,4 +74,3 @@ def scan_directory(
             results.extend(files)
 
     return results
-

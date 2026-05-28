@@ -3,10 +3,17 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence
 
-from .scanner import FileMetadata
+from sortinghat.platforms import (
+    ANDROID_EXTENSIONS,
+    LINUX_PACKAGE_EXTENSIONS,
+    MACOS_EXTENSIONS,
+    WINDOWS_EXTENSIONS,
+)
+from sortinghat.scanner import FileMetadata
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +35,6 @@ class RuleConfig:
             return cls()
 
         categories = data.get("categories", {})
-        # Normalize extensions to lowercase
         norm_categories: Dict[str, List[str]] = {}
         for name, exts in categories.items():
             norm_categories[name] = [e.lower() for e in exts]
@@ -51,14 +57,7 @@ class ClassificationResult:
 
 class RuleBasedClassifier:
     """
-    Implements the rule-based part of the classification.
-
-    Modes:
-      - file_type
-      - date
-      - app
-      - size
-      - semantic
+    Rule-based classification: file type, date, app/source, size, semantic label.
     """
 
     def __init__(self, rules: RuleConfig) -> None:
@@ -76,11 +75,32 @@ class RuleBasedClassifier:
     @staticmethod
     def extension_to_app(ext: str) -> str:
         ext = ext.lower()
-        office_exts = {".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"}
-        image_exts = {".psd", ".ai", ".indd"}
-        browser_exts = {".html", ".htm"}
-        dev_exts = {".py", ".js", ".ts", ".tsx", ".jsx", ".csproj", ".sln"}
+        office_exts = {".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods"}
+        image_exts = {".psd", ".ai", ".indd", ".sketch", ".fig"}
+        browser_exts = {".html", ".htm", ".mhtml"}
+        dev_exts = {
+            ".py",
+            ".js",
+            ".ts",
+            ".tsx",
+            ".jsx",
+            ".csproj",
+            ".sln",
+            ".go",
+            ".rs",
+            ".java",
+            ".kt",
+            ".swift",
+        }
 
+        if ext in ANDROID_EXTENSIONS:
+            return "Android"
+        if ext in LINUX_PACKAGE_EXTENSIONS:
+            return "Linux"
+        if ext in WINDOWS_EXTENSIONS:
+            return "Windows"
+        if ext in MACOS_EXTENSIONS:
+            return "macOS"
         if ext in office_exts:
             return "Office"
         if ext in image_exts:
@@ -97,55 +117,40 @@ class RuleBasedClassifier:
         modes: Sequence[str],
         semantic_label: Optional[str] = None,
     ) -> ClassificationResult:
-        """
-        Classify a single file according to user-selected modes.
-
-        Returns tags and a target subfolder (relative path under the
-        destination root). When multiple modes are enabled, the subfolder
-        is built hierarchically in a consistent order.
-        """
         tags: List[str] = []
         subfolders: List[str] = []
 
         ext = file.extension
 
-        # File type mapping from rules.json
         if "file_type" in modes:
             category = self.rules.category_for_extension(ext) or "Other"
             tags.append(f"type:{category}")
             subfolders.append(category)
 
-        # Date-based organization
         if "date" in modes:
-            from datetime import datetime
-
             dt = datetime.fromtimestamp(file.modified_time)
             year = str(dt.year)
             month = f"{dt.month:02d}"
             tags.append(f"date:{year}-{month}")
             subfolders.extend([year, month])
 
-        # App-based mapping
         if "app" in modes:
             app = self.extension_to_app(ext)
             tags.append(f"app:{app}")
             subfolders.append(app)
 
-        # Size-based buckets
         if "size" in modes:
             bucket = self.size_bucket(file.size_bytes)
             tags.append(f"size:{bucket}")
             subfolders.append(bucket)
 
-        # Semantic topic
         if "semantic" in modes and semantic_label:
             tags.append(f"semantic:{semantic_label}")
             subfolders.append(semantic_label)
 
         if not subfolders:
-            subfolder = "Uncategorized"
+            target = "Uncategorized"
         else:
-            subfolder = "/".join(subfolders)
+            target = str(Path(*subfolders))
 
-        return ClassificationResult(file=file, tags=tags, target_subfolder=subfolder)
-
+        return ClassificationResult(file=file, tags=tags, target_subfolder=target)

@@ -1,0 +1,144 @@
+{
+  "version": 2,
+  "categories": {
+    "Documents": [
+      ".pdf",
+      ".doc",
+      ".docx",
+      ".txt",
+      ".md",
+      ".markdown",
+      ".rtf",
+      ".odt",
+      ".ods",
+      ".odp",
+      ".tex",
+      ".epub",
+      ".mobi"
+    ],
+    "Images": [
+      ".jpg",
+      ".jpeg",
+      ".png",
+      ".gif",
+      ".bmp",
+      ".tiff",
+      ".tif",
+      ".svg",
+      ".webp",
+      ".heic",
+      ".heif",
+      ".ico",
+      ".raw",
+      ".dng"
+    ],
+    "Videos": [
+      ".mp4",
+      ".mkv",
+      ".avi",
+      ".mov",
+      ".flv",
+      ".3gp",
+      ".webm",
+      ".wmv",
+      ".m4v",
+      ".mpeg",
+      ".mpg"
+    ],
+    "Audio": [
+      ".mp3",
+      ".wav",
+      ".aac",
+      ".flac",
+      ".ogg",
+      ".m4a",
+      ".wma",
+      ".opus",
+      ".amr"
+    ],
+    "Code": [
+      ".py",
+      ".ipynb",
+      ".js",
+      ".jsx",
+      ".ts",
+      ".tsx",
+      ".html",
+      ".htm",
+      ".css",
+      ".scss",
+      ".json",
+      ".yml",
+      ".yaml",
+      ".xml",
+      ".sql",
+      ".sh",
+      ".bash",
+      ".rs",
+      ".go",
+      ".java",
+      ".kt",
+      ".c",
+      ".cpp",
+      ".h",
+      ".cs"
+    ],
+    "Archives": [
+      ".zip",
+      ".rar",
+      ".7z",
+      ".tar",
+      ".gz",
+      ".bz2",
+      ".xz",
+      ".tgz",
+      ".apk",
+      ".aab",
+      ".xapk",
+      ".deb",
+      ".rpm"
+    ],
+    "Installers": [
+      ".exe",
+      ".msi",
+      ".msix",
+      ".dmg",
+      ".pkg",
+      ".appimage",
+      ".snap",
+      ".flatpak",
+      ".ipa",
+      ".obb"
+    ],
+    "Mobile": [
+      ".apk",
+      ".aab",
+      ".xapk",
+      ".apks",
+      ".obb"
+    ],
+    "Spreadsheets": [
+      ".xls",
+      ".xlsx",
+      ".csv",
+      ".ods"
+    ],
+    "Presentations": [
+      ".ppt",
+      ".pptx",
+      ".odp",
+      ".key"
+    ],
+    "Fonts": [
+      ".ttf",
+      ".otf",
+      ".woff",
+      ".woff2"
+    ],
+    "Databases": [
+      ".db",
+      ".sqlite",
+      ".sqlite3"
+    ]
+  }
+}

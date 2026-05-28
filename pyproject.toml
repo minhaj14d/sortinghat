@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sortinghat"
+version = "0.2.0"
+description = "Local offline file organizer with rule-based and semantic AI classification"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+authors = [{ name = "SortingHat" }]
+dependencies = [
+    "torch>=2.2",
+    "transformers>=4.45",
+    "sentence-transformers>=3.0",
+    "PyPDF2>=3.0",
+    "python-docx>=1.1",
+    "numpy>=1.26",
+    "packaging>=24.0,<26",
+    "typing-extensions>=4.12",
+]
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.7"]
+
+[project.scripts]
+sortinghat = "sortinghat.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["sortinghat*"]
+
+[tool.setuptools.package-data]
+sortinghat = ["data/*.json"]

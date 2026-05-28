@@ -6,27 +6,26 @@ from typing import List, Optional
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from core.classifier import ClassificationResult
-from core.organizer import (
+from sortinghat.classifier import ClassificationResult
+from sortinghat.organizer import (
     CancellationToken,
     OrganizeConfig,
     Organizer,
+    find_latest_move_log,
     undo_last_operation,
 )
+from sortinghat.paths import config_path
 
 logger = logging.getLogger(__name__)
 
 
 class LogTextHandler(logging.Handler):
-    """Logging handler that writes messages into a QPlainTextEdit."""
-
     def __init__(self, widget: QtWidgets.QPlainTextEdit) -> None:
         super().__init__()
         self.widget = widget
 
     def emit(self, record: logging.LogRecord) -> None:  # type: ignore[override]
         msg = self.format(record)
-        # Ensure UI updates occur in the main thread
         QtCore.QMetaObject.invokeMethod(
             self.widget,
             "appendPlainText",
@@ -93,7 +92,7 @@ class PreviewTableModel(QtCore.QAbstractTableModel):
 
 class WorkerThread(QtCore.QThread):
     progress = QtCore.Signal(int, int, ClassificationResult)
-    finished_with_summary = QtCore.Signal(int, int, object)  # files_processed, files_moved, move_log_path
+    finished_with_summary = QtCore.Signal(int, int, object)
     error = QtCore.Signal(str)
 
     def __init__(self, organizer: Organizer, parent: Optional[QtCore.QObject] = None) -> None:
@@ -121,6 +120,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.resize(1200, 700)
 
         self._move_log_path: Optional[Path] = None
+        self._dest_root: Optional[Path] = None
         self._worker_thread: Optional[WorkerThread] = None
         self._cancellation = CancellationToken()
 
@@ -128,7 +128,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self._configure_logging()
         self._apply_dark_theme(True)
 
-    # UI setup -------------------------------------------------------------
     def _init_ui(self) -> None:
         central = QtWidgets.QWidget(self)
         self.setCentralWidget(central)
@@ -138,11 +137,9 @@ class MainWindow(QtWidgets.QMainWindow):
         splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         main_layout.addWidget(splitter, 1)
 
-        # Left: settings panel
         self.settings_panel = QtWidgets.QWidget()
         self._build_settings_panel(self.settings_panel)
 
-        # Right: preview table
         right_container = QtWidgets.QWidget()
         right_layout = QtWidgets.QVBoxLayout(right_container)
         self.preview_model = PreviewTableModel()
@@ -160,7 +157,6 @@ class MainWindow(QtWidgets.QMainWindow):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
 
-        # Bottom: logs + controls
         bottom_layout = QtWidgets.QVBoxLayout()
         main_layout.addLayout(bottom_layout)
 
@@ -187,7 +183,6 @@ class MainWindow(QtWidgets.QMainWindow):
         controls_layout.addWidget(self.undo_button)
         controls_layout.addWidget(self.dark_mode_checkbox)
 
-        # Wire signals
         self.start_button.clicked.connect(self.start_organizing)
         self.stop_button.clicked.connect(self.stop_organizing)
         self.undo_button.clicked.connect(self.undo_last)
@@ -196,7 +191,6 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_settings_panel(self, panel: QtWidgets.QWidget) -> None:
         layout = QtWidgets.QFormLayout(panel)
 
-        # Source directory
         self.source_edit = QtWidgets.QLineEdit()
         self.source_browse = QtWidgets.QPushButton("Browse")
         src_layout = QtWidgets.QHBoxLayout()
@@ -204,7 +198,6 @@ class MainWindow(QtWidgets.QMainWindow):
         src_layout.addWidget(self.source_browse)
         layout.addRow("Source folder:", src_layout)
 
-        # Destination directory
         self.dest_edit = QtWidgets.QLineEdit()
         self.dest_browse = QtWidgets.QPushButton("Browse")
         dest_layout = QtWidgets.QHBoxLayout()
@@ -219,10 +212,11 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.addRow(QtWidgets.QLabel("Organization modes:"))
 
         self.mode_filetype = QtWidgets.QCheckBox("Organize by File Type")
+        self.mode_filetype.setChecked(True)
         self.mode_date = QtWidgets.QCheckBox("Organize by Date (Year/Month)")
-        self.mode_app = QtWidgets.QCheckBox("Organize by App")
+        self.mode_app = QtWidgets.QCheckBox("Organize by App / Platform")
         self.mode_size = QtWidgets.QCheckBox("Organize by Size")
-        self.mode_semantic = QtWidgets.QCheckBox("Organize by Semantic Topic (LLM)")
+        self.mode_semantic = QtWidgets.QCheckBox("Organize by Semantic Topic (AI)")
 
         for cb in [
             self.mode_filetype,
@@ -243,7 +237,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.skip_semantic_spin.setSuffix(" MB")
         layout.addRow("Skip semantic for files larger than:", self.skip_semantic_spin)
 
-        # Signal wiring for browse buttons
         self.source_browse.clicked.connect(lambda: self._select_folder(self.source_edit))
         self.dest_browse.clicked.connect(lambda: self._select_folder(self.dest_edit))
 
@@ -260,11 +253,9 @@ class MainWindow(QtWidgets.QMainWindow):
         root_logger = logging.getLogger()
         root_logger.setLevel(logging.INFO)
         handler = LogTextHandler(self.log_console)
-        formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-        handler.setFormatter(formatter)
+        handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
         root_logger.addHandler(handler)
 
-    # Theme ----------------------------------------------------------------
     def _apply_dark_theme(self, enabled: bool) -> None:
         app = QtWidgets.QApplication.instance()
         if app is None:
@@ -288,10 +279,8 @@ class MainWindow(QtWidgets.QMainWindow):
         dark_palette.setColor(QtGui.QPalette.Link, QtGui.QColor(42, 130, 218))
         dark_palette.setColor(QtGui.QPalette.Highlight, QtGui.QColor(42, 130, 218))
         dark_palette.setColor(QtGui.QPalette.HighlightedText, QtCore.Qt.black)
-
         app.setPalette(dark_palette)
 
-    # Actions --------------------------------------------------------------
     def _select_folder(self, line_edit: QtWidgets.QLineEdit) -> None:
         path = QtWidgets.QFileDialog.getExistingDirectory(
             self,
@@ -349,6 +338,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.preview_model.clear()
         self.progress_bar.setValue(0)
+        self._dest_root = dest
 
         config = OrganizeConfig(
             source_dir=source,
@@ -357,16 +347,13 @@ class MainWindow(QtWidgets.QMainWindow):
             modes=modes,
             dry_run=self.dry_run_checkbox.isChecked(),
             skip_semantic_mb=self.skip_semantic_spin.value(),
+            rules_path=config_path("rules.json"),
         )
 
-        rules_path = self.app_base_dir / "config" / "rules.json"
-
-        # New cancellation token for this run
         self._cancellation = CancellationToken()
 
         organizer = Organizer(
             config=config,
-            rules_path=rules_path,
             cancellation_token=self._cancellation,
             progress_callback=self._on_progress_from_worker,
             log_callback=lambda msg: logger.info(msg),
@@ -389,10 +376,7 @@ class MainWindow(QtWidgets.QMainWindow):
         result: ClassificationResult,
     ) -> None:
         self.preview_model.add_row(result)
-        if total > 0:
-            percent = int(current * 100 / total)
-        else:
-            percent = 0
+        percent = int(current * 100 / total) if total > 0 else 0
         self.progress_bar.setValue(percent)
 
     @QtCore.Slot(int, int, object)
@@ -403,6 +387,9 @@ class MainWindow(QtWidgets.QMainWindow):
         move_log_path: Optional[Path],
     ) -> None:
         self._move_log_path = move_log_path
+        if not self._move_log_path and self._dest_root:
+            self._move_log_path = find_latest_move_log(self._dest_root)
+
         msg = f"Processed {files_processed} files."
         if move_log_path:
             msg += f" Moved {files_moved} files. Log: {move_log_path}"
@@ -422,7 +409,11 @@ class MainWindow(QtWidgets.QMainWindow):
         logger.info("Cancellation requested. Waiting for worker to stop...")
 
     def undo_last(self) -> None:
-        if not self._move_log_path:
+        log_path = self._move_log_path
+        if not log_path and self._dest_root:
+            log_path = find_latest_move_log(self._dest_root)
+
+        if not log_path:
             QtWidgets.QMessageBox.information(
                 self,
                 "SortingHat",
@@ -430,7 +421,7 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             return
         try:
-            restored = undo_last_operation(self._move_log_path)
+            restored = undo_last_operation(log_path)
             QtWidgets.QMessageBox.information(
                 self,
                 "SortingHat",
@@ -442,4 +433,3 @@ class MainWindow(QtWidgets.QMainWindow):
                 "SortingHat",
                 f"Failed to undo last operation: {exc}",
             )
-

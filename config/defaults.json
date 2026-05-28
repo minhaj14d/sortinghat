@@ -1,0 +1,8 @@
+{
+  "_note": "Override here or use sortinghat/data/defaults.json via SORTINGHAT_CONFIG_DIR",
+  "semantic_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "confidence_threshold": 0.35,
+  "skip_semantic_mb": 25,
+  "max_workers": 4,
+  "default_modes": ["file_type"]
+}

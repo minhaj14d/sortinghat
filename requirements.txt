@@ -1,8 +1,11 @@
-PySide6>=6.7
+# Core + local AI (CLI works with this only)
 torch>=2.2
 transformers>=4.45
 sentence-transformers>=3.0
 PyPDF2>=3.0
 python-docx>=1.1
 numpy>=1.26
+typing-extensions>=4.12
+packaging>=24.0,<26
 
+# Editable install from repo root: pip install -e .
