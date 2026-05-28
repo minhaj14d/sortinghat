@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "categories": {
+    "Documents": [
+      ".pdf",
+      ".doc",
+      ".docx",
+      ".txt",
+      ".md",
+      ".rtf",
+      ".odt",
+      ".tex"
+    ],
+    "Images": [
+      ".jpg",
+      ".jpeg",
+      ".png",
+      ".gif",
+      ".bmp",
+      ".tiff",
+      ".svg",
+      ".webp",
+      ".heic"
+    ],
+    "Videos": [
+      ".mp4",
+      ".mkv",
+      ".avi",
+      ".mov",
+      ".flv",
+      ".3gp",
+      ".webm",
+      ".wmv"
+    ],
+    "Audio": [
+      ".mp3",
+      ".wav",
+      ".aac",
+      ".flac",
+      ".ogg",
+      ".m4a"
+    ],
+    "Code": [
+      ".py",
+      ".ipynb",
+      ".js",
+      ".jsx",
+      ".ts",
+      ".tsx",
+      ".html",
+      ".css",
+      ".json",
+      ".yml",
+      ".yaml",
+      ".xml"
+    ],
+    "Archives": [
+      ".zip",
+      ".rar",
+      ".7z",
+      ".tar",
+      ".gz",
+      ".bz2"
+    ],
+    "Executables": [
+      ".exe",
+      ".msi",
+      ".bat",
+      ".cmd",
+      ".ps1",
+      ".apk"
+    ]
+  }
+}

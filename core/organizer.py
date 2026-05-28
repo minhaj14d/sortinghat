@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import threading
+from dataclasses import dataclass, asdict
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Dict, Iterable, List, Optional, Sequence
+
+from .classifier import ClassificationResult, RuleBasedClassifier, RuleConfig
+from .llm_engine import SemanticClassifier
+from .scanner import FileMetadata, scan_directory
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class OrganizeConfig:
+    source_dir: Path
+    destination_root: Path
+    include_subdirectories: bool
+    modes: Sequence[str]
+    dry_run: bool
+    skip_semantic_mb: int = 25
+    max_workers: int = 4
+
+
+@dataclass
+class MoveRecord:
+    original_path: str
+    new_path: str
+
+
+@dataclass
+class OrganizeSummary:
+    files_processed: int
+    files_moved: int
+    move_log_path: Optional[Path]
+
+
+ProgressCallback = Callable[[int, int, ClassificationResult], None]
+LogCallback = Callable[[str], None]
+
+
+class CancellationToken:
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def cancel(self) -> None:
+        self._event.set()
+
+    def is_cancelled(self) -> bool:
+        return self._event.is_set()
+
+
+def _default_log_callback(message: str) -> None:
+    logger.info(message)
+
+
+class Organizer:
+    """
+    Coordinates scanning, semantic classification, rule-based classification,
+    and file moving. Designed to be run in a background thread from the UI.
+    """
+
+    def __init__(
+        self,
+        config: OrganizeConfig,
+        rules_path: Path,
+        cancellation_token: Optional[CancellationToken] = None,
+        progress_callback: Optional[ProgressCallback] = None,
+        log_callback: Optional[LogCallback] = None,
+    ) -> None:
+        self.config = config
+        self.rules_path = rules_path
+        self.cancellation_token = cancellation_token or CancellationToken()
+        self.progress_callback = progress_callback
+        self.log_callback = log_callback or _default_log_callback
+
+        self._rules = RuleConfig.from_json(rules_path)
+        self._rule_classifier = RuleBasedClassifier(self._rules)
+        self._semantic_classifier = SemanticClassifier()
+
+    def _log(self, message: str) -> None:
+        self.log_callback(message)
+
+    def run(self) -> OrganizeSummary:
+        source = self.config.source_dir
+        dest_root = self.config.destination_root
+
+        if not source.is_dir():
+            raise ValueError(f"Source directory does not exist: {source}")
+        dest_root.mkdir(parents=True, exist_ok=True)
+
+        self._log(f"Scanning directory: {source}")
+        files = scan_directory(
+            source,
+            include_subdirectories=self.config.include_subdirectories,
+            max_workers=self.config.max_workers,
+        )
+        total_files = len(files)
+        self._log(f"Discovered {total_files} files")
+
+        if total_files == 0:
+            return OrganizeSummary(files_processed=0, files_moved=0, move_log_path=None)
+
+        # Prepare semantic texts for eligible files
+        semantic_indices: List[int] = []
+        semantic_texts: List[str] = []
+
+        if "semantic" in self.config.modes:
+            from .text_extraction import extract_text_for_semantic
+
+            max_bytes = self.config.skip_semantic_mb * 1024 * 1024
+            for idx, file in enumerate(files):
+                if file.size_bytes > max_bytes:
+                    continue
+                text = extract_text_for_semantic(file.path)
+                if not text:
+                    continue
+                semantic_indices.append(idx)
+                semantic_texts.append(text)
+
+        semantic_labels: Dict[int, str] = {}
+        if semantic_texts:
+            self._log(f"Running semantic analysis on {len(semantic_texts)} files")
+            predictions = self._semantic_classifier.classify_batch(semantic_texts)
+            for i, pred in enumerate(predictions):
+                if pred.label:
+                    file_idx = semantic_indices[i]
+                    semantic_labels[file_idx] = pred.label
+
+        # Organize files
+        move_records: List[MoveRecord] = []
+        files_moved = 0
+
+        for idx, file in enumerate(files, start=1):
+            if self.cancellation_token.is_cancelled():
+                self._log("Operation cancelled by user.")
+                break
+
+            semantic_label = semantic_labels.get(idx - 1)
+            result = self._rule_classifier.classify_file(
+                file, modes=self.config.modes, semantic_label=semantic_label
+            )
+
+            if self.progress_callback:
+                self.progress_callback(idx, total_files, result)
+
+            if self.config.dry_run:
+                continue
+
+            # Compute target path under destination root
+            relative_subfolder = Path(result.target_subfolder)
+            target_dir = dest_root / relative_subfolder
+            target_dir.mkdir(parents=True, exist_ok=True)
+            target_path = target_dir / file.path.name
+
+            # Handle name conflicts
+            final_target = self._resolve_conflict(target_path)
+
+            try:
+                shutil.move(str(file.path), str(final_target))
+                move_records.append(
+                    MoveRecord(
+                        original_path=str(file.path),
+                        new_path=str(final_target),
+                    )
+                )
+                files_moved += 1
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"Failed to move {file.path} -> {final_target}: {exc}")
+
+        move_log_path: Optional[Path] = None
+        if move_records and not self.config.dry_run:
+            move_log_path = self._write_move_log(move_records, dest_root)
+            self._log(f"Move log saved to {move_log_path}")
+
+        return OrganizeSummary(
+            files_processed=total_files,
+            files_moved=files_moved,
+            move_log_path=move_log_path,
+        )
+
+    @staticmethod
+    def _resolve_conflict(target: Path) -> Path:
+        if not target.exists():
+            return target
+        stem = target.stem
+        suffix = target.suffix
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        new_name = f"{stem}_{timestamp}{suffix}"
+        return target.with_name(new_name)
+
+    @staticmethod
+    def _write_move_log(records: List[MoveRecord], dest_root: Path) -> Path:
+        logs_dir = dest_root / "sortinghat_logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        log_path = logs_dir / f"move_log_{timestamp}.json"
+        payload = {
+            "created_at": datetime.now().isoformat(),
+            "records": [asdict(r) for r in records],
+        }
+        with log_path.open("w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+        return log_path
+
+
+def undo_last_operation(log_file: Path) -> int:
+    """
+    Undo the last operation based on a move log JSON file.
+
+    Returns the number of files restored.
+    """
+    if not log_file.is_file():
+        raise ValueError(f"Move log file does not exist: {log_file}")
+
+    with log_file.open("r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    records = data.get("records", [])
+    restored = 0
+    for record in reversed(records):
+        original = Path(record["original_path"])
+        new = Path(record["new_path"])
+        if not new.exists():
+            continue
+        original.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.move(str(new), str(original))
+            restored += 1
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to restore %s -> %s: %s", new, original, exc)
+
+    return restored
+
