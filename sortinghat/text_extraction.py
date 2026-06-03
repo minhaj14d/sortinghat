@@ -44,11 +44,10 @@ def _read_docx_file(path: Path, max_chars: int) -> str:
     try:
         from docx import Document  # type: ignore[import-untyped]
     except ImportError as exc:
-        if "typing_extensions" in str(exc):
-            raise ImportError(
-                "python-docx needs typing-extensions. Run: pip install typing-extensions>=4.12"
-            ) from exc
-        raise
+        raise ImportError(
+            "python-docx is required for DOCX text extraction. "
+            "Install with: pip install sortinghat[ai]"
+        ) from exc
 
     doc = Document(str(path))
     chunks = [p.text for p in doc.paragraphs if p.text]
@@ -56,7 +55,12 @@ def _read_docx_file(path: Path, max_chars: int) -> str:
 
 
 def _read_pdf_file(path: Path, max_chars: int) -> str:
-    from PyPDF2 import PdfReader
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise ImportError(
+            "pypdf is required for PDF text extraction. Install with: pip install sortinghat[ai]"
+        ) from exc
 
     try:
         reader = PdfReader(str(path), strict=False)

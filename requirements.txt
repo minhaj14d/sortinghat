@@ -1,11 +1,11 @@
-# Core + local AI (CLI works with this only)
-torch>=2.2
-transformers>=4.45
-sentence-transformers>=3.0
-PyPDF2>=3.0
-python-docx>=1.1
-numpy>=1.26
-typing-extensions>=4.12
+# Core (CLI, dedupe, analyze, undo) — no ML
+blake3>=1.0
 packaging>=24.0,<26
+typing-extensions>=4.12
 
-# Editable install from repo root: pip install -e .
+# Editable install: pip install -e .
+# Optional:
+#   pip install -e ".[ai]"     # semantic mode
+#   pip install -e ".[media]"  # EXIF / ID3
+#   pip install -e ".[gui]"    # desktop UI
+#   pip install -e ".[dev]"    # tests + lint

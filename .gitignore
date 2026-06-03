@@ -16,3 +16,7 @@ dist/
 .vscode/
 *.log
 sortinghat_logs/
+*.md
+!README.md
+!CONTRIBUTING.md
+!PRODUCTION_READINESS.md

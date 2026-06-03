@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import shutil
 import threading
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -10,8 +9,12 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
 from sortinghat.classifier import ClassificationResult, RuleBasedClassifier, RuleConfig
+from sortinghat.errors import MoveError, RecoverableError
+from sortinghat.history import append_transaction, create_transaction
+from sortinghat.moves import MoveRecord, safe_move
+from sortinghat.operation_log import bind_run_logger, log_event, new_run_id
 from sortinghat.paths import config_path
-from sortinghat.scanner import FileMetadata, scan_directory
+from sortinghat.scanner import scan_directory
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +31,8 @@ class OrganizeConfig:
     skip_semantic_mb: int = 25
     max_workers: int = 4
     rules_path: Optional[Path] = None
+    enrich_media: bool = False
+    run_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         unknown = set(self.modes) - VALID_MODES
@@ -36,16 +41,12 @@ class OrganizeConfig:
 
 
 @dataclass
-class MoveRecord:
-    original_path: str
-    new_path: str
-
-
-@dataclass
 class OrganizeSummary:
+    run_id: str
     files_processed: int
     files_moved: int
     move_log_path: Optional[Path]
+    history_path: Optional[Path]
     results: List[ClassificationResult]
 
 
@@ -96,14 +97,17 @@ class Organizer:
         self.cancellation_token = cancellation_token or CancellationToken()
         self.progress_callback = progress_callback
         self.log_callback = log_callback or _default_log_callback
+        self.run_id = config.run_id or new_run_id()
 
         rules_path = config.rules_path or config_path("rules.json")
         self._rules = RuleConfig.from_json(rules_path)
         self._rule_classifier = RuleBasedClassifier(self._rules)
         self._semantic_classifier = None
+        self._op_logger = bind_run_logger(__name__, self.run_id, "organize")
 
     def _log(self, message: str) -> None:
         self.log_callback(message)
+        log_event(self._op_logger, logging.INFO, message)
 
     def run(self) -> OrganizeSummary:
         defaults = _load_defaults()
@@ -116,12 +120,14 @@ class Organizer:
 
         max_workers = self.config.max_workers or int(defaults.get("max_workers", 4))
         skip_mb = self.config.skip_semantic_mb or int(defaults.get("skip_semantic_mb", 25))
+        enrich = self.config.enrich_media or bool(defaults.get("enrich_media", False))
 
         self._log(f"Scanning directory: {source}")
         files = scan_directory(
             source,
             include_subdirectories=self.config.include_subdirectories,
             max_workers=max_workers,
+            enrich_media=enrich,
         )
         total_files = len(files)
         self._log(f"Discovered {total_files} files")
@@ -130,9 +136,11 @@ class Organizer:
 
         if total_files == 0:
             return OrganizeSummary(
+                run_id=self.run_id,
                 files_processed=0,
                 files_moved=0,
                 move_log_path=None,
+                history_path=None,
                 results=[],
             )
 
@@ -193,7 +201,7 @@ class Organizer:
             final_target = self._resolve_conflict(target_path)
 
             try:
-                shutil.move(str(file.path), str(final_target))
+                safe_move(file.path, final_target)
                 move_records.append(
                     MoveRecord(
                         original_path=str(file.path),
@@ -201,18 +209,54 @@ class Organizer:
                     )
                 )
                 files_moved += 1
-            except Exception as exc:  # noqa: BLE001
-                self._log(f"Failed to move {file.path} -> {final_target}: {exc}")
+            except MoveError as exc:
+                self._log(str(exc))
+                log_event(
+                    self._op_logger,
+                    logging.ERROR,
+                    str(exc),
+                    extra_data={"file": str(file.path), "recoverable": True},
+                )
+            except OSError as exc:
+                msg = f"Failed to move {file.path} -> {final_target}: {exc}"
+                self._log(msg)
+                raise RecoverableError(msg) from exc
 
         move_log_path: Optional[Path] = None
+        history_file: Optional[Path] = None
+
         if move_records and not self.config.dry_run:
             move_log_path = self._write_move_log(move_records, dest_root)
             self._log(f"Move log saved to {move_log_path}")
 
+            transaction = create_transaction(
+                source_dir=source,
+                destination_root=dest_root,
+                modes=self.config.modes,
+                dry_run=False,
+                operations=move_records,
+                run_id=self.run_id,
+            )
+            history_file = append_transaction(dest_root, transaction)
+            self._log(f"Transaction recorded: {self.run_id}")
+
+        log_event(
+            self._op_logger,
+            logging.INFO,
+            "Organize complete",
+            extra_data={
+                "files_processed": total_files,
+                "files_moved": files_moved,
+                "dry_run": self.config.dry_run,
+            },
+        )
+
         return OrganizeSummary(
+            run_id=self.run_id,
             files_processed=total_files,
             files_moved=files_moved,
             move_log_path=move_log_path,
+            history_path=history_file,
             results=all_results,
         )
 
@@ -241,7 +285,7 @@ class Organizer:
 
 
 def undo_last_operation(log_file: Path) -> int:
-    """Restore files from a move log JSON. Returns count restored."""
+    """Legacy: restore files from a move log JSON. Prefer history-based undo."""
     if not log_file.is_file():
         raise ValueError(f"Move log file does not exist: {log_file}")
 
@@ -257,9 +301,9 @@ def undo_last_operation(log_file: Path) -> int:
             continue
         original.parent.mkdir(parents=True, exist_ok=True)
         try:
-            shutil.move(str(new), str(original))
+            safe_move(new, original)
             restored += 1
-        except Exception as exc:  # noqa: BLE001
+        except OSError as exc:
             logger.error("Failed to restore %s -> %s: %s", new, original, exc)
 
     return restored

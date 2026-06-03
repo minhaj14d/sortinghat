@@ -1,2 +1,4 @@
--r requirements.txt
+# GUI optional dependency — install after core package
+# pip install -e ".[gui]"
+
 PySide6>=6.7

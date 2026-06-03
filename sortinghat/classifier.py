@@ -128,7 +128,7 @@ class RuleBasedClassifier:
             subfolders.append(category)
 
         if "date" in modes:
-            dt = datetime.fromtimestamp(file.modified_time)
+            dt = datetime.fromtimestamp(file.effective_date)
             year = str(dt.year)
             month = f"{dt.month:02d}"
             tags.append(f"date:{year}-{month}")
@@ -147,6 +147,12 @@ class RuleBasedClassifier:
         if "semantic" in modes and semantic_label:
             tags.append(f"semantic:{semantic_label}")
             subfolders.append(semantic_label)
+
+        if file.camera_model and "date" in modes:
+            tags.append(f"camera:{file.camera_model}")
+
+        if file.artist and file.album:
+            tags.append(f"audio:{file.artist}/{file.album}")
 
         if not subfolders:
             target = "Uncategorized"

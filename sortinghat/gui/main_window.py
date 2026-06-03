@@ -317,7 +317,9 @@ class MainWindow(QtWidgets.QMainWindow):
         dest = Path(self.dest_edit.text()).expanduser()
 
         if not source.is_dir():
-            QtWidgets.QMessageBox.warning(self, "SortingHat", "Please select a valid source folder.")
+            QtWidgets.QMessageBox.warning(
+                self, "SortingHat", "Please select a valid source folder."
+            )
             return
         if not dest:
             QtWidgets.QMessageBox.warning(
@@ -409,10 +411,46 @@ class MainWindow(QtWidgets.QMainWindow):
         logger.info("Cancellation requested. Waiting for worker to stop...")
 
     def undo_last(self) -> None:
-        log_path = self._move_log_path
-        if not log_path and self._dest_root:
-            log_path = find_latest_move_log(self._dest_root)
+        if not self._dest_root:
+            QtWidgets.QMessageBox.information(
+                self,
+                "SortingHat",
+                "Select a destination folder first.",
+            )
+            return
 
+        history_file = self._dest_root / ".sortinghat" / "history.json"
+        if history_file.is_file():
+            try:
+                from sortinghat.history import execute_undo, preview_undo
+
+                preview = preview_undo(self._dest_root, None)
+                if preview["restore_count"] == 0:
+                    QtWidgets.QMessageBox.information(
+                        self,
+                        "SortingHat",
+                        "No undoable transaction found.",
+                    )
+                    return
+                confirm = QtWidgets.QMessageBox.question(
+                    self,
+                    "SortingHat",
+                    f"Restore {preview['restore_count']} file(s) from run {preview['run_id']}?",
+                )
+                if confirm != QtWidgets.QMessageBox.Yes:
+                    return
+                result = execute_undo(self._dest_root, preview["run_id"])
+                QtWidgets.QMessageBox.information(
+                    self,
+                    "SortingHat",
+                    f"Restored {result['restored']} files (run_id={result['run_id']}).",
+                )
+                return
+            except Exception as exc:  # noqa: BLE001
+                QtWidgets.QMessageBox.critical(self, "SortingHat", f"Undo failed: {exc}")
+                return
+
+        log_path = self._move_log_path or find_latest_move_log(self._dest_root)
         if not log_path:
             QtWidgets.QMessageBox.information(
                 self,

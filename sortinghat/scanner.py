@@ -4,7 +4,7 @@ import concurrent.futures
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 
 @dataclass
@@ -14,10 +14,20 @@ class FileMetadata:
     path: Path
     size_bytes: int
     modified_time: float
+    media_type: Optional[str] = None
+    captured_date: Optional[float] = None
+    artist: Optional[str] = None
+    album: Optional[str] = None
+    camera_model: Optional[str] = None
 
     @property
     def extension(self) -> str:
         return self.path.suffix.lower()
+
+    @property
+    def effective_date(self) -> float:
+        """EXIF/ID3 date when available, otherwise file modified time."""
+        return self.captured_date if self.captured_date is not None else self.modified_time
 
 
 def _scan_single_directory(directory: Path) -> List[FileMetadata]:
@@ -47,6 +57,8 @@ def scan_directory(
     root: Path,
     include_subdirectories: bool = True,
     max_workers: int = 4,
+    *,
+    enrich_media: bool = False,
 ) -> List[FileMetadata]:
     """
     Multi-threaded scan of a directory tree.
@@ -72,5 +84,10 @@ def scan_directory(
             except Exception:
                 continue
             results.extend(files)
+
+    if enrich_media and results:
+        from sortinghat.metadata import enrich_files
+
+        results = enrich_files(results, enabled=True)
 
     return results

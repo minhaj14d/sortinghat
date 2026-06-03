@@ -3,5 +3,15 @@
   "confidence_threshold": 0.35,
   "skip_semantic_mb": 25,
   "max_workers": 4,
-  "default_modes": ["file_type"]
+  "default_modes": ["file_type"],
+  "enrich_media": false,
+  "semantic_labels": [
+    {"name": "Work", "threshold": null},
+    {"name": "Study", "threshold": null},
+    {"name": "Personal", "threshold": null},
+    {"name": "Finance", "threshold": null},
+    {"name": "Project", "threshold": null},
+    {"name": "Research", "threshold": null},
+    {"name": "Resume", "threshold": null}
+  ]
 }
