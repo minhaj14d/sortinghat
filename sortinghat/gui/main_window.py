@@ -15,6 +15,9 @@ from sortinghat.organizer import (
     undo_last_operation,
 )
 from sortinghat.paths import config_path
+from sortinghat.gui.workers.dedup_worker import DedupWorker
+from sortinghat.dedup import build_file_entries, DedupReport, FileEntry
+from sortinghat.scanner import scan_directory
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +145,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
         right_container = QtWidgets.QWidget()
         right_layout = QtWidgets.QVBoxLayout(right_container)
+
+        self.tab_widget = QtWidgets.QTabWidget()
+        right_layout.addWidget(self.tab_widget, 1)
+
+        # Tab 1: Organization Preview
+        self.preview_tab = QtWidgets.QWidget()
+        preview_tab_layout = QtWidgets.QVBoxLayout(self.preview_tab)
+        preview_tab_layout.setContentsMargins(0, 0, 0, 0)
+
         self.preview_model = PreviewTableModel()
         self.preview_table = QtWidgets.QTableView()
         self.preview_table.setModel(self.preview_model)
@@ -150,7 +162,46 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self.preview_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.preview_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
-        right_layout.addWidget(self.preview_table, 1)
+        preview_tab_layout.addWidget(self.preview_table)
+
+        self.tab_widget.addTab(self.preview_tab, "Organization Preview")
+
+        # Tab 2: Duplicate Detector
+        self.dedup_tab = QtWidgets.QWidget()
+        dedup_layout = QtWidgets.QVBoxLayout(self.dedup_tab)
+
+        top_dedup_layout = QtWidgets.QHBoxLayout()
+        self.dedup_summary_label = QtWidgets.QLabel("No scan performed yet.")
+        self.dedup_summary_label.setStyleSheet("font-weight: bold;")
+        top_dedup_layout.addWidget(self.dedup_summary_label, 1)
+
+        top_dedup_layout.addWidget(QtWidgets.QLabel("Keep Strategy:"))
+        self.strategy_combo = QtWidgets.QComboBox()
+        self.strategy_combo.addItems(["First File (Default)", "Newest File", "Largest File"])
+        top_dedup_layout.addWidget(self.strategy_combo)
+
+        self.export_button = QtWidgets.QPushButton("Export Report (JSON)")
+        self.export_button.setEnabled(False)
+        top_dedup_layout.addWidget(self.export_button)
+
+        dedup_layout.addLayout(top_dedup_layout)
+
+        self.dedup_table = QtWidgets.QTableWidget()
+        self.dedup_table.setColumnCount(4)
+        self.dedup_table.setHorizontalHeaderLabels(["Group ID", "File Path", "Size (MB)", "Status"])
+        self.dedup_table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Interactive)
+        self.dedup_table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
+        self.dedup_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.dedup_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        dedup_layout.addWidget(self.dedup_table, 3)
+
+        self.dedup_log = QtWidgets.QTextEdit()
+        self.dedup_log.setReadOnly(True)
+        self.dedup_log.setMaximumHeight(120)
+        self.dedup_log.setPlaceholderText("Deduplication logs will appear here...")
+        dedup_layout.addWidget(self.dedup_log, 1)
+
+        self.tab_widget.addTab(self.dedup_tab, "Duplicate Detector")
 
         splitter.addWidget(self.settings_panel)
         splitter.addWidget(right_container)
@@ -175,18 +226,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self.start_button = QtWidgets.QPushButton("Start")
         self.stop_button = QtWidgets.QPushButton("Stop")
         self.undo_button = QtWidgets.QPushButton("Undo Last")
+        self.dedup_button = QtWidgets.QPushButton("Detect Duplicates")
         self.dark_mode_checkbox = QtWidgets.QCheckBox("Dark mode")
         self.dark_mode_checkbox.setChecked(True)
 
         controls_layout.addWidget(self.start_button)
         controls_layout.addWidget(self.stop_button)
         controls_layout.addWidget(self.undo_button)
+        controls_layout.addWidget(self.dedup_button)
         controls_layout.addWidget(self.dark_mode_checkbox)
 
         self.start_button.clicked.connect(self.start_organizing)
         self.stop_button.clicked.connect(self.stop_organizing)
         self.undo_button.clicked.connect(self.undo_last)
+        self.dedup_button.clicked.connect(self.start_deduplication)
         self.dark_mode_checkbox.toggled.connect(self._apply_dark_theme)
+
+        self.strategy_combo.currentIndexChanged.connect(self.on_strategy_changed)
+        self.export_button.clicked.connect(self.export_dedup_report)
 
     def _build_settings_panel(self, panel: QtWidgets.QWidget) -> None:
         layout = QtWidgets.QFormLayout(panel)
@@ -313,6 +370,14 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             return
 
+        if hasattr(self, "_dedup_worker") and self._dedup_worker and self._dedup_worker.isRunning():
+            QtWidgets.QMessageBox.warning(
+                self,
+                "SortingHat",
+                "A duplicate detection scan is running. Please wait for it to finish.",
+            )
+            return
+
         source = Path(self.source_edit.text()).expanduser()
         dest = Path(self.dest_edit.text()).expanduser()
 
@@ -341,6 +406,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preview_model.clear()
         self.progress_bar.setValue(0)
         self._dest_root = dest
+        self.dedup_button.setEnabled(False)
 
         config = OrganizeConfig(
             source_dir=source,
@@ -388,6 +454,7 @@ class MainWindow(QtWidgets.QMainWindow):
         files_moved: int,
         move_log_path: Optional[Path],
     ) -> None:
+        self.dedup_button.setEnabled(True)
         self._move_log_path = move_log_path
         if not self._move_log_path and self._dest_root:
             self._move_log_path = find_latest_move_log(self._dest_root)
@@ -402,6 +469,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.Slot(str)
     def _on_error(self, message: str) -> None:
+        self.dedup_button.setEnabled(True)
         QtWidgets.QMessageBox.critical(self, "SortingHat", f"Error: {message}")
 
     def stop_organizing(self) -> None:
@@ -470,4 +538,242 @@ class MainWindow(QtWidgets.QMainWindow):
                 self,
                 "SortingHat",
                 f"Failed to undo last operation: {exc}",
+            )
+
+    def start_deduplication(self) -> None:
+        if hasattr(self, "_dedup_worker") and self._dedup_worker and self._dedup_worker.isRunning():
+            QtWidgets.QMessageBox.warning(
+                self,
+                "SortingHat",
+                "A duplicate detection scan is already running.",
+            )
+            return
+
+        if self._worker_thread is not None and self._worker_thread.isRunning():
+            QtWidgets.QMessageBox.warning(
+                self,
+                "SortingHat",
+                "An organization task is running. Please stop or wait for it to finish.",
+            )
+            return
+
+        source = Path(self.source_edit.text()).expanduser()
+        if not source.is_dir():
+            QtWidgets.QMessageBox.warning(
+                self, "SortingHat", "Please select a valid source folder."
+            )
+            return
+
+        self.dedup_button.setEnabled(False)
+        self.start_button.setEnabled(False)
+        self.undo_button.setEnabled(False)
+        self.strategy_combo.setEnabled(False)
+        self.export_button.setEnabled(False)
+
+        self.dedup_log.clear()
+        self.dedup_table.setRowCount(0)
+        self.dedup_summary_label.setText("Scanning duplicates...")
+
+        import time
+        self._dedup_start_time = time.time()
+        self.dedup_log.append("Dedup scan started")
+
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            if self.preview_model.rowCount() > 0:
+                files_metadata = [row.file for row in self.preview_model._rows]
+                paths = [f.path for f in files_metadata]
+                self.dedup_log.append(f"Using {len(paths)} files from current preview model.")
+            else:
+                self.dedup_log.append(f"Scanning directory: {source}")
+                files_metadata = scan_directory(
+                    source,
+                    include_subdirectories=self.include_subdirs_checkbox.isChecked(),
+                )
+                paths = [f.path for f in files_metadata]
+                self.dedup_log.append(f"Discovered {len(paths)} files in source directory.")
+
+            file_entries = build_file_entries(paths)
+        except Exception as exc:
+            self.dedup_log.append(f"Error during file scanning: {exc}")
+            self.dedup_button.setEnabled(True)
+            self.start_button.setEnabled(True)
+            self.undo_button.setEnabled(True)
+            self.strategy_combo.setEnabled(True)
+            QtWidgets.QApplication.restoreOverrideCursor()
+            return
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+
+        self._dedup_worker = DedupWorker(file_entries, self)
+        self._dedup_worker.progress.connect(self.on_dedup_progress)
+        self._dedup_worker.finished.connect(self.on_dedup_finished)
+        self._dedup_worker.start()
+
+    @QtCore.Slot(str)
+    def on_dedup_progress(self, msg: str) -> None:
+        self.dedup_log.append(msg)
+        logger.info(msg)
+
+    @QtCore.Slot(object)
+    def on_dedup_finished(self, report: DedupReport) -> None:
+        self.show_dedup_results(report)
+
+        total_groups = len(report.groups)
+        wasted_mb = report.wasted_space() / (1024 * 1024)
+
+        import time
+        duration = time.time() - self._dedup_start_time
+        log_msgs = [
+            f"Found {total_groups} duplicate groups",
+            f"Wasted space: {wasted_mb:.2f} MB",
+            f"Completed in {duration:.2f} seconds"
+        ]
+        for msg in log_msgs:
+            self.dedup_log.append(msg)
+            logger.info(msg)
+
+        self.dedup_button.setEnabled(True)
+        self.start_button.setEnabled(True)
+        self.undo_button.setEnabled(True)
+        self.strategy_combo.setEnabled(True)
+
+        self.tab_widget.setCurrentIndex(1)
+
+    def show_dedup_results(self, report: DedupReport) -> None:
+        self.dedup_table.clearContents()
+        self.dedup_table.setRowCount(0)
+
+        total_groups = len(report.groups)
+        wasted_mb = report.wasted_space() / (1024 * 1024)
+
+        self.dedup_summary_label.setText(
+            f"Total duplicate groups: {total_groups} | Wasted space: {wasted_mb:.2f} MB"
+        )
+
+        self.export_button.setEnabled(total_groups > 0)
+        self._current_dedup_report = report
+
+        strategy = self.strategy_combo.currentIndex()
+
+        row_idx = 0
+        for group in report.groups:
+            keep_file = self._select_keep_file(group.files, strategy)
+
+            for file_entry in group.files:
+                self.dedup_table.insertRow(row_idx)
+
+                # Group ID
+                group_item = QtWidgets.QTableWidgetItem(group.hash[:8] if len(group.hash) > 8 else group.hash)
+                group_item.setTextAlignment(QtCore.Qt.AlignCenter)
+                self.dedup_table.setItem(row_idx, 0, group_item)
+
+                # File Path
+                path_item = QtWidgets.QTableWidgetItem(str(file_entry.path))
+                self.dedup_table.setItem(row_idx, 1, path_item)
+
+                # Size (MB)
+                size_mb = file_entry.size / (1024 * 1024)
+                size_item = QtWidgets.QTableWidgetItem(f"{size_mb:.2f}")
+                size_item.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+                self.dedup_table.setItem(row_idx, 2, size_item)
+
+                # Status
+                is_keep = (file_entry.path == keep_file.path)
+                status_str = "KEEP" if is_keep else "DUPLICATE"
+                status_item = QtWidgets.QTableWidgetItem(status_str)
+                status_item.setTextAlignment(QtCore.Qt.AlignCenter)
+
+                if is_keep:
+                    keep_brush = QtGui.QBrush(QtGui.QColor(46, 125, 50, 60))
+                    status_item.setBackground(keep_brush)
+                    status_item.setForeground(QtGui.QBrush(QtCore.Qt.green))
+                    font = status_item.font()
+                    font.setBold(True)
+                    status_item.setFont(font)
+
+                    group_item.setBackground(keep_brush)
+                    path_item.setBackground(keep_brush)
+                    size_item.setBackground(keep_brush)
+                else:
+                    dup_brush = QtGui.QBrush(QtGui.QColor(198, 40, 40, 20))
+                    status_item.setBackground(dup_brush)
+                    status_item.setForeground(QtGui.QBrush(QtGui.QColor(239, 154, 154)))
+
+                self.dedup_table.setItem(row_idx, 3, status_item)
+                row_idx += 1
+
+    def _select_keep_file(self, files: List[FileEntry], strategy: int) -> FileEntry:
+        if not files:
+            raise ValueError("Empty file list")
+
+        if strategy == 0:
+            return files[0]
+        elif strategy == 1:
+            try:
+                return max(files, key=lambda f: f.path.stat().st_mtime if f.path.exists() else 0)
+            except Exception:
+                return files[0]
+        elif strategy == 2:
+            return max(files, key=lambda f: f.size)
+        return files[0]
+
+    def on_strategy_changed(self) -> None:
+        if hasattr(self, "_current_dedup_report") and self._current_dedup_report:
+            self.show_dedup_results(self._current_dedup_report)
+
+    def export_dedup_report(self) -> None:
+        if not hasattr(self, "_current_dedup_report") or not self._current_dedup_report:
+            return
+
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            "Save Duplicate Report",
+            str(Path.home() / "duplicate_report.json"),
+            "JSON Files (*.json)"
+        )
+        if not path:
+            return
+
+        try:
+            import json
+            report_dict = {
+                "total_groups": len(self._current_dedup_report.groups),
+                "total_duplicates": self._current_dedup_report.total_duplicates(),
+                "wasted_bytes": self._current_dedup_report.wasted_space(),
+                "wasted_mb": f"{self._current_dedup_report.wasted_space() / (1024 * 1024):.2f}",
+                "groups": []
+            }
+
+            strategy = self.strategy_combo.currentIndex()
+            for group in self._current_dedup_report.groups:
+                keep = self._select_keep_file(group.files, strategy)
+                group_data = {
+                    "hash": group.hash,
+                    "total_size": group.total_size(),
+                    "recommended_keep": str(keep.path),
+                    "files": [
+                        {
+                            "path": str(f.path),
+                            "size": f.size,
+                            "is_keep": f.path == keep.path
+                        }
+                        for f in group.files
+                    ]
+                }
+                report_dict["groups"].append(group_data)
+
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(report_dict, f, indent=2)
+
+            QtWidgets.QMessageBox.information(
+                self,
+                "SortingHat",
+                f"Report successfully saved to {path}"
+            )
+        except Exception as exc:
+            QtWidgets.QMessageBox.critical(
+                self,
+                "SortingHat",
+                f"Failed to export report: {exc}"
             )
